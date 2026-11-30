@@ -192,19 +192,43 @@ def install_nvm():
     cmds = f"[ -s \"{nvm_dir}/nvm.sh\" ] && \\. \"{nvm_dir}/nvm.sh\" && nvm install 25"
     run_cmd(cmds, "Installing Node.js via NVM")
 
-def install_flatpak_codecs():
-    # Ubuntu 26.04 replaced p7zip-rar; older releases still need the legacy pair.
+ARCHIVE_PACKAGES = ("7zip", "7zip-rar", "p7zip-full", "p7zip-rar")
+
+
+def apt_installable(packages):
     policy = subprocess.run(
-        ["apt-cache", "policy", "7zip-rar"],
+        ["apt-cache", "policy", *packages],
         check=True, capture_output=True, text=True,
         env=dict(os.environ, LC_ALL="C"),
     )
-    candidate = next(
-        (line.split(":", 1)[1].strip() for line in policy.stdout.splitlines()
-         if line.strip().startswith("Candidate:")),
-        None,
-    )
-    archive_packages = "7zip 7zip-rar" if candidate and candidate != "(none)" else "p7zip-full p7zip-rar"
+    available, package = set(), None
+    for line in policy.stdout.splitlines():
+        if line and not line[0].isspace() and line.endswith(":"):
+            package = line[:-1]
+        elif package and line.strip().startswith("Candidate:"):
+            if line.split(":", 1)[1].strip() not in ("", "(none)"):
+                available.add(package)
+    return available
+
+
+def select_archive_packages():
+    available = apt_installable(ARCHIVE_PACKAGES)
+    if {"7zip", "7zip-rar"} <= available:
+        return "7zip 7zip-rar"
+    if {"p7zip-full", "p7zip-rar"} <= available:
+        return "p7zip-full p7zip-rar"
+    console.print("[yellow]![/yellow] No 7-Zip RAR plugin is available from APT; RAR files will use unrar.")
+    if "7zip" in available:
+        return "7zip"
+    if "p7zip-full" in available:
+        return "p7zip-full"
+    console.print("[yellow]![/yellow] No 7-Zip package is available from APT; skipping it.")
+    return ""
+
+
+def install_flatpak_codecs():
+    archive_packages = select_archive_packages()
+    console.print(f"Archive packages: {archive_packages}")
     run_cmd(f"apt-get install -y flatpak gnome-software-plugin-flatpak ubuntu-restricted-extras fonts-crosextra-caladea fonts-crosextra-carlito ffmpegthumbnailer unrar {archive_packages}", "Installing Flatpak & Codecs", sudo=True)
     run_cmd("flatpak remote-add --if-not-exists flathub https://dl.flathub.org/repo/flathub.flatpakrepo", "Adding Flathub Repo", sudo=True)
 

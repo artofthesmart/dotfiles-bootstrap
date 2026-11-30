@@ -20,7 +20,9 @@ macOS uses Homebrew for the shared tools. Linux-specific options (such as
 Flatpak, Docker Engine, NVIDIA/CUDA, Steam, and GNOME tools) are only offered
 on Ubuntu/Debian. The Windows command runs the Linux setup inside WSL.
 
-The Flatpak/codecs option selects `7zip` and `7zip-rar` when APT offers the newer RAR plugin (including Ubuntu 26.04), otherwise it uses the legacy `p7zip-full` and `p7zip-rar` packages. If you hit the old `Unable to locate package p7zip-rar` error, download the latest `setup.py` (or update your repository checkout) before rerunning; a standalone bootstrap reuses an existing `setup.py`.
+A downloaded `bootstrap.sh` (like the command above) always fetches a fresh `setup.py` from the latest commit on `main` into a temporary folder, runs it, and deletes it afterwards; it never reuses an older `setup.py`. Inside a Git checkout of this repository it runs that checkout's own `setup.py`, so `git pull` first.
+
+The Flatpak/codecs option selects the available 7-Zip packages. If no RAR plugin is available, `unrar` still handles RAR files; if 7-Zip is unavailable, the installer skips it.
 
 The bootstrap installs its Python dependencies in a dedicated virtual environment at `${XDG_CACHE_HOME:-$HOME/.cache}/dotfiles-bootstrap/venv`, not into your global Python installation. If uv cannot download dependencies, it reports the failure and retries using Python pip in that environment. If both fail, the wizard stops before installing components; check access to `pypi.org` and `files.pythonhosted.org`, including any VPN, proxy, or certificate settings, then rerun the bootstrap. TLS verification stays enabled.
 
