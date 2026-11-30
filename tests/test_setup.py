@@ -1,4 +1,4 @@
-"""Test setup package selection without installing tools or UI dependencies."""
+"""Test setup commands without installing tools or UI dependencies."""
 import importlib.util
 import os
 from pathlib import Path
@@ -92,6 +92,65 @@ class FlatpakCodecsTests(unittest.TestCase):
         self.assertIn("apt-get install -y", commands.call_args.args[0])
         self.assertTrue(any("failed!" in call.args[0]
                             for call in self.setup.console.print.call_args_list))
+
+
+class FontInstallTests(unittest.TestCase):
+    def setUp(self):
+        self.setup = load_setup()
+
+    def font_command(self, macos=False):
+        with patch.object(self.setup, "IS_MACOS", macos), \
+                patch.object(self.setup, "HOME", "/tmp/font user's home"), \
+                patch.object(self.setup.os.path, "isfile", return_value=False), \
+                patch.object(self.setup, "run_cmd") as command:
+            self.setup.install_fonts()
+        command.assert_called_once()
+        return command.call_args.args[0]
+
+    def run_font_command(self, command, fail=None):
+        stubs = []
+        for tool in ("mkdir", "curl", "unzip", "rm", "fc-cache"):
+            status = 1 if tool == fail else 0
+            stubs.append(
+                f"{tool}() {{ printf '%s\\n' {shlex.quote(tool)} \"$@\"; return {status}; }}"
+            )
+        return subprocess.run(
+            ["bash", "-c", "\n".join(stubs) + "\n" + command],
+            capture_output=True, text=True,
+        )
+
+    def test_linux_installs_fonts_and_refreshes_cache(self):
+        result = self.run_font_command(self.font_command())
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(result.stdout.splitlines(), [
+            "mkdir", "-p", "/tmp/font user's home/.local/share/fonts",
+            "curl", "-fsSL", "-o", "/tmp/RobotoMono.zip",
+            "https://github.com/ryanoasis/nerd-fonts/releases/latest/download/RobotoMono.zip",
+            "unzip", "-q", "-o", "/tmp/RobotoMono.zip", "-d",
+            "/tmp/font user's home/.local/share/fonts",
+            "rm", "/tmp/RobotoMono.zip", "fc-cache", "-fv",
+        ])
+
+    def test_macos_uses_library_fonts_without_refreshing_cache(self):
+        result = self.run_font_command(self.font_command(macos=True))
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(result.stdout.splitlines().count("/tmp/font user's home/Library/Fonts"), 2)
+        self.assertNotIn("fc-cache", result.stdout)
+
+    def test_failed_install_stops_subsequent_commands(self):
+        tools = ["mkdir", "curl", "unzip", "rm", "fc-cache"]
+        for index, tool in enumerate(tools):
+            with self.subTest(tool=tool):
+                result = self.run_font_command(self.font_command(), fail=tool)
+                self.assertNotEqual(result.returncode, 0)
+                invoked = [line for line in result.stdout.splitlines() if line in tools]
+                self.assertEqual(invoked, tools[:index + 1])
+
+    def test_existing_font_skips_install(self):
+        with patch.object(self.setup.os.path, "isfile", return_value=True), \
+                patch.object(self.setup, "run_cmd") as command:
+            self.setup.install_fonts()
+        command.assert_not_called()
 
 
 if __name__ == "__main__":

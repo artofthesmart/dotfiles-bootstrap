@@ -255,12 +255,13 @@ def install_fonts():
     if os.path.isfile(os.path.join(font_dir, "RobotoMonoNerdFont-Regular.ttf")):
         console.print("[green]✓[/green] Nerd Fonts already installed.")
     else:
-        cmds = f"""
-        mkdir -p {font_dir} && \
-        curl -fsSL -o /tmp/RobotoMono.zip https://github.com/ryanoasis/nerd-fonts/releases/latest/download/RobotoMono.zip && \
-        unzip -q -o /tmp/RobotoMono.zip -d {font_dir} && \
-        rm /tmp/RobotoMono.zip
-        """
+        quoted_font_dir = shlex.quote(font_dir)
+        cmds = (
+            f"mkdir -p {quoted_font_dir} && "
+            "curl -fsSL -o /tmp/RobotoMono.zip https://github.com/ryanoasis/nerd-fonts/releases/latest/download/RobotoMono.zip && "
+            f"unzip -q -o /tmp/RobotoMono.zip -d {quoted_font_dir} && "
+            "rm /tmp/RobotoMono.zip"
+        )
         if not IS_MACOS:
             cmds += " && fc-cache -fv"
         run_cmd(cmds, "Installing Roboto Nerd Font")
