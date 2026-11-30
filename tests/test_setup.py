@@ -25,19 +25,24 @@ def load_setup():
     return module
 
 
+def policy(**candidates):
+    return "".join(
+        f"{name}:\n  Installed: (none)\n  Candidate: {version}\n  Version table:\n"
+        for name, version in candidates.items()
+    )
+
+
 class FlatpakCodecsTests(unittest.TestCase):
     def setUp(self):
         self.setup = load_setup()
 
-    def install(self, policy):
-        result = subprocess.CompletedProcess(
-            ["apt-cache", "policy", "7zip-rar"], 0, stdout=policy, stderr="",
-        )
+    def install(self, apt_policy):
+        result = subprocess.CompletedProcess([], 0, stdout=apt_policy, stderr="")
         with patch.object(self.setup.subprocess, "run", return_value=result) as probe:
             with patch.object(self.setup, "run_cmd") as commands:
                 self.setup.install_flatpak_codecs()
         probe.assert_called_once_with(
-            ["apt-cache", "policy", "7zip-rar"],
+            ["apt-cache", "policy", "7zip", "7zip-rar", "p7zip-full", "p7zip-rar"],
             check=True, capture_output=True, text=True,
             env=dict(os.environ, LC_ALL="C"),
         )
@@ -52,11 +57,10 @@ class FlatpakCodecsTests(unittest.TestCase):
         self.assertEqual(flathub.kwargs, {"sudo": True})
         return shlex.split(install.args[0])
 
-    def test_ubuntu_2604_uses_modern_packages(self):
-        packages = self.install(
-            "7zip-rar:\n  Installed: (none)\n  Candidate: 26.00-1\n"
-            "  Version table:\n     26.00-1 500\n"
-        )
+    def test_modern_rar_plugin_is_preferred(self):
+        packages = self.install(policy(**{
+            "7zip": "26.00-1", "7zip-rar": "26.00-1", "p7zip-full": "(none)", "p7zip-rar": "(none)",
+        }))
         self.assertEqual(packages, [
             "apt-get", "install", "-y", "flatpak", "gnome-software-plugin-flatpak",
             "ubuntu-restricted-extras", "fonts-crosextra-caladea",
@@ -64,15 +68,41 @@ class FlatpakCodecsTests(unittest.TestCase):
         ])
 
     def test_older_release_uses_legacy_packages(self):
-        for policy in ("", "7zip-rar:\n  Installed: (none)\n  Candidate: (none)\n"):
-            with self.subTest(policy=policy):
-                packages = self.install(policy)
-                self.assertEqual(packages[-2:], ["p7zip-full", "p7zip-rar"])
+        packages = self.install(policy(**{
+            "7zip": "(none)", "7zip-rar": "(none)", "p7zip-full": "16.02", "p7zip-rar": "16.02",
+        }))
+        self.assertEqual(packages[-2:], ["p7zip-full", "p7zip-rar"])
+
+    def test_missing_rar_plugins_never_request_unavailable_packages(self):
+        cases = {
+            "no candidate": policy(**{
+                "7zip": "26.00-1", "7zip-rar": "(none)", "p7zip-full": "16.02", "p7zip-rar": "(none)",
+            }),
+            "unknown packages omitted": policy(**{"7zip": "26.00-1", "p7zip-full": "16.02"}),
+        }
+        for name, apt_policy in cases.items():
+            with self.subTest(name):
+                packages = self.install(apt_policy)
+                self.assertEqual(packages[-2:], ["unrar", "7zip"])
+                self.assertNotIn("p7zip-rar", packages)
                 self.assertNotIn("7zip-rar", packages)
+
+    def test_partial_or_missing_archive_packages_are_not_requested(self):
+        cases = [
+            (policy(**{"7zip-rar": "1", "p7zip-full": "1"}), ["unrar", "p7zip-full"]),
+            (policy(**{"p7zip-rar": "1"}), ["ffmpegthumbnailer", "unrar"]),
+            ("", ["ffmpegthumbnailer", "unrar"]),
+        ]
+        for apt_policy, expected in cases:
+            with self.subTest(policy=apt_policy):
+                packages = self.install(apt_policy)
+                self.assertEqual(packages[-2:], expected)
+                self.assertNotIn("7zip-rar", packages)
+                self.assertNotIn("p7zip-rar", packages)
 
     def test_apt_cache_failure_is_not_treated_as_legacy_release(self):
         with patch.object(self.setup.subprocess, "run", side_effect=subprocess.CalledProcessError(
-            100, ["apt-cache", "policy", "7zip-rar"],
+            100, ["apt-cache", "policy"],
         )):
             with patch.object(self.setup, "run_cmd") as commands:
                 with self.assertRaises(subprocess.CalledProcessError):
@@ -81,7 +111,7 @@ class FlatpakCodecsTests(unittest.TestCase):
 
     def test_install_failure_does_not_add_flathub_or_report_completion(self):
         results = [
-            subprocess.CompletedProcess([], 0, stdout="7zip-rar:\n  Candidate: 26.00-1\n"),
+            subprocess.CompletedProcess([], 0, stdout=policy(**{"7zip": "1", "7zip-rar": "1"})),
             subprocess.CompletedProcess([], 100),
         ]
         with patch.object(self.setup.subprocess, "run", side_effect=results) as commands:

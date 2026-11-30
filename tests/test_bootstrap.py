@@ -34,9 +34,18 @@ elif name == "uv":
 elif name == "python":
     if args[:2] == ["-m", "pip"]:
         sys.exit(int(os.environ.get("PIP_EXIT", "0")))
+    if args and Path(args[0]).is_absolute():
+        print("SETUP_CONTENT=" + Path(args[0]).read_text().strip())
     sys.exit(int(os.environ.get("SETUP_EXIT", "0")))
 elif name == "curl":
-    sys.exit("Unexpected network request")
+    if os.environ.get("ALLOW_CURL") != "1":
+        sys.exit("Unexpected network request")
+    if "-o" in args:
+        Path(args[args.index("-o") + 1]).write_text("# Downloaded fixture.\n")
+    elif os.environ.get("API_FAIL") == "1":
+        sys.exit(22)
+    else:
+        sys.stdout.write("a" * 40)
 '''
 
 
@@ -53,6 +62,8 @@ class BootstrapTests(unittest.TestCase):
             command.chmod(0o755)
         shutil.copy(ROOT / "bootstrap.sh", self.base)
         (self.base / "setup.py").write_text("# Fixture: do not run real setup.\n")
+        subprocess.run(["git", "init", "-q", str(self.base)], check=True)
+        subprocess.run(["git", "-C", str(self.base), "add", "bootstrap.sh", "setup.py"], check=True)
         self.log = self.base / "calls.jsonl"
         self.env = dict(os.environ, HOME=str(self.base), XDG_CACHE_HOME=str(self.base / "cache"),
                         PATH=f"{self.bin}:/usr/bin:/bin", SHELL=str(self.bin / "zsh"),
@@ -109,6 +120,49 @@ class BootstrapTests(unittest.TestCase):
         self.assertFalse(any(call[0] == "brew" for call in self.calls))
         self.assertIn(["python", "-m", "pip", "install", "rich", "questionary"], self.calls)
         self.assertIn(["python", "setup.py"], self.calls)
+
+    def run_standalone(self, **overrides):
+        # A downloaded bootstrap.sh next to leftover setup.py files from earlier runs.
+        script_dir = self.base / "downloads dir"
+        script_dir.mkdir()
+        shutil.move(self.base / "bootstrap.sh", script_dir / "bootstrap.sh")
+        stale = "# Stale setup.py from an earlier run.\n"
+        for leftover in (script_dir / "setup.py", self.base / "setup.py",
+                         self.base / "cache/dotfiles-bootstrap/setup.py"):
+            leftover.parent.mkdir(parents=True, exist_ok=True)
+            leftover.write_text(stale)
+        tmp = self.base / "tmp"
+        tmp.mkdir()
+        result = subprocess.run(["bash", str(script_dir / "bootstrap.sh")], cwd=self.base,
+                                env=dict(self.env, ALLOW_CURL="1", TMPDIR=str(tmp), **overrides),
+                                text=True, capture_output=True, timeout=10)
+        self.calls = [json.loads(line) for line in self.log.read_text().splitlines()]
+        self.assertIn("SETUP_CONTENT=# Downloaded fixture.", result.stdout)
+        self.assertNotIn("Stale", result.stdout)
+        setup_runs = [call for call in self.calls if call[0] == "python" and call[1:2] != ["-m"]]
+        self.assertEqual(len(setup_runs), 1)
+        self.assertTrue(Path(setup_runs[0][1]).is_relative_to(tmp))
+        self.assertEqual(list(tmp.iterdir()), [], "downloaded setup.py was not cleaned up")
+        return result, [call for call in self.calls if call[0] == "curl"]
+
+    def test_standalone_bootstrap_always_downloads_setup_pinned_to_latest_commit(self):
+        result, curls = self.run_standalone()
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertIn("https://api.github.com/repos/artofthesmart/dotfiles-bootstrap/commits/main",
+                      curls[0])
+        self.assertIn("https://raw.githubusercontent.com/artofthesmart/dotfiles-bootstrap/"
+                      + "a" * 40 + "/setup.py", curls[1])
+
+    def test_standalone_falls_back_to_main_when_commit_lookup_fails(self):
+        result, curls = self.run_standalone(API_FAIL="1")
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertIn("WARNING: Could not resolve the latest commit", result.stdout)
+        self.assertIn("https://raw.githubusercontent.com/artofthesmart/dotfiles-bootstrap/main/setup.py",
+                      curls[1])
+
+    def test_standalone_setup_failure_still_cleans_up_and_propagates_status(self):
+        result, _ = self.run_standalone(SETUP_EXIT="7")
+        self.assertEqual(result.returncode, 7)
 
 
 if __name__ == "__main__":

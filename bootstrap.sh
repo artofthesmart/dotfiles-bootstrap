@@ -83,14 +83,26 @@ if [ "$SHELL" != "$ZSH_PATH" ]; then
     fi
 fi
 
-# Ensure setup.py exists, downloading it if this is a standalone bootstrap.sh
-if [ ! -f "setup.py" ]; then
-    if [ -f "$(dirname "$0")/setup.py" ]; then
-        cd "$(dirname "$0")"
-    else
-        echo "Downloading setup.py..."
-        curl -LsSf https://raw.githubusercontent.com/artofthesmart/dotfiles-bootstrap/main/setup.py -o setup.py
+# A repository checkout runs its own setup.py. A downloaded bootstrap.sh always
+# fetches setup.py fresh from GitHub into a temporary directory; nothing is reused.
+REPO="artofthesmart/dotfiles-bootstrap"
+SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
+if [ -f "$SCRIPT_DIR/setup.py" ] && git -C "$SCRIPT_DIR" ls-files --error-unmatch -- bootstrap.sh setup.py >/dev/null 2>&1; then
+    cd "$SCRIPT_DIR"
+    SETUP_SCRIPT="setup.py"
+else
+    # Pin to main's current commit; raw.githubusercontent.com can serve a stale
+    # copy of a branch URL for several minutes after a merge.
+    REF="$(curl -fsSL -H "Accept: application/vnd.github.sha" "https://api.github.com/repos/$REPO/commits/main" || true)"
+    if [[ ! "$REF" =~ ^[0-9a-f]{40}$ ]]; then
+        echo "WARNING: Could not resolve the latest commit; downloading from the main branch."
+        REF="main"
     fi
+    SETUP_DIR="$(mktemp -d)"
+    trap 'rm -rf "$SETUP_DIR"' EXIT
+    SETUP_SCRIPT="$SETUP_DIR/setup.py"
+    echo "Downloading latest setup.py ($REF)..."
+    curl -fsSL -H "Cache-Control: no-cache" "https://raw.githubusercontent.com/$REPO/$REF/setup.py" -o "$SETUP_SCRIPT"
 fi
 
 # Provision dependencies separately so a setup failure never retries the installer.
@@ -109,4 +121,5 @@ if ! uv pip install --python "$SETUP_PYTHON" rich questionary; then
 fi
 
 echo "Launching modern hybrid setup..."
-exec "$SETUP_PYTHON" setup.py
+# Not exec'd, so the EXIT trap can remove the downloaded setup.py afterwards.
+"$SETUP_PYTHON" "$SETUP_SCRIPT"
