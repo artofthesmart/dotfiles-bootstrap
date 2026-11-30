@@ -193,7 +193,19 @@ def install_nvm():
     run_cmd(cmds, "Installing Node.js via NVM")
 
 def install_flatpak_codecs():
-    run_cmd("apt-get install -y flatpak gnome-software-plugin-flatpak ubuntu-restricted-extras fonts-crosextra-caladea fonts-crosextra-carlito ffmpegthumbnailer unrar p7zip-full p7zip-rar", "Installing Flatpak & Codecs", sudo=True)
+    # Ubuntu 26.04 replaced p7zip-rar; older releases still need the legacy pair.
+    policy = subprocess.run(
+        ["apt-cache", "policy", "7zip-rar"],
+        check=True, capture_output=True, text=True,
+        env=dict(os.environ, LC_ALL="C"),
+    )
+    candidate = next(
+        (line.split(":", 1)[1].strip() for line in policy.stdout.splitlines()
+         if line.strip().startswith("Candidate:")),
+        None,
+    )
+    archive_packages = "7zip 7zip-rar" if candidate and candidate != "(none)" else "p7zip-full p7zip-rar"
+    run_cmd(f"apt-get install -y flatpak gnome-software-plugin-flatpak ubuntu-restricted-extras fonts-crosextra-caladea fonts-crosextra-carlito ffmpegthumbnailer unrar {archive_packages}", "Installing Flatpak & Codecs", sudo=True)
     run_cmd("flatpak remote-add --if-not-exists flathub https://dl.flathub.org/repo/flathub.flatpakrepo", "Adding Flathub Repo", sudo=True)
 
 def install_tailscale(exit_node=False):
@@ -243,12 +255,13 @@ def install_fonts():
     if os.path.isfile(os.path.join(font_dir, "RobotoMonoNerdFont-Regular.ttf")):
         console.print("[green]✓[/green] Nerd Fonts already installed.")
     else:
-        cmds = f"""
-        mkdir -p {font_dir} && \
-        curl -fsSL -o /tmp/RobotoMono.zip https://github.com/ryanoasis/nerd-fonts/releases/latest/download/RobotoMono.zip && \
-        unzip -q -o /tmp/RobotoMono.zip -d {font_dir} && \
-        rm /tmp/RobotoMono.zip
-        """
+        quoted_font_dir = shlex.quote(font_dir)
+        cmds = (
+            f"mkdir -p {quoted_font_dir} && "
+            "curl -fsSL -o /tmp/RobotoMono.zip https://github.com/ryanoasis/nerd-fonts/releases/latest/download/RobotoMono.zip && "
+            f"unzip -q -o /tmp/RobotoMono.zip -d {quoted_font_dir} && "
+            "rm /tmp/RobotoMono.zip"
+        )
         if not IS_MACOS:
             cmds += " && fc-cache -fv"
         run_cmd(cmds, "Installing Roboto Nerd Font")
