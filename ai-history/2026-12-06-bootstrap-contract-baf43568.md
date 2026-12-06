@@ -3,7 +3,7 @@
 - Date: 2026-12-06, Pacific time
 - Session: baf43568-0fb0-421a-bdec-a2911c3c841d
 - Outcome: Implemented reusable shell/tool setup and validated standalone/container paths.
-- References: Personal configuration and GitHub authentication feature request #20.
+- References: Implementation PR #21; personal configuration and GitHub authentication feature request #20.
 
 ## Summary
 
@@ -38,3 +38,7 @@ tests, isolated-home reruns, Ruff correctness checks, and ShellCheck passed.
 Two existing Linux hardware fixtures still fail when run directly on macOS;
 their Linux runs pass. Native Windows and legacy service deployment were not
 exercised. Docker Desktop was started with approval and remains running.
+GitHub Actions passed all unit, Debian/Ubuntu container, and Node acceptance
+jobs for the published implementation. Known test logs, lint cache, and the
+throwaway home were removed after verification; the remote branch preserves
+the implementation and this history. The open PR remains the review handoff.
