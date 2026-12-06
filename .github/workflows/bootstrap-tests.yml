@@ -1,0 +1,26 @@
+name: Bootstrap tests
+on:
+  push:
+  pull_request:
+permissions:
+  contents: read
+jobs:
+  unit:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - run: python3 -m unittest discover -s tests -p 'test_*.py'
+      - run: bash -n bootstrap.sh && git diff --check
+  container:
+    runs-on: ubuntu-latest
+    strategy:
+      matrix:
+        image: [debian:12, ubuntu:22.04, ubuntu:24.04]
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - run: docker build --target defaults --build-arg BASE_IMAGE=${{ matrix.image }} -f tests/container/Dockerfile .
+  node:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - run: docker build --target optional-node -f tests/container/Dockerfile .
