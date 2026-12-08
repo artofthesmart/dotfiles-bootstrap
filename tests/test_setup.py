@@ -1,12 +1,16 @@
 """Test setup commands without installing tools or UI dependencies."""
+import fcntl
 import importlib.util
 import json
 import os
 from pathlib import Path
+import pty
 import shlex
+import shutil
 import subprocess
 import sys
 import tempfile
+import termios
 import unittest
 from unittest.mock import MagicMock, patch
 
@@ -264,8 +268,8 @@ class ComponentRunnerTests(unittest.TestCase):
             code = setup.main(["--noninteractive", "--report", str(self.report)])
         self.assertEqual(code, 0)
         probe, command = commands
-        self.assertEqual(probe[0][0], ["/bin/zsh", "-l", "-i", "-c", "true"])
-        self.assertEqual(command[0][0], ["/bin/zsh", "-l", "-i", "-c",
+        self.assertEqual(probe[0][0], ["/bin/zsh", "-l", "-i", "+m", "-c", "true"])
+        self.assertEqual(command[0][0], ["/bin/zsh", "-l", "-i", "+m", "-c",
                                         "unsetopt EQUALS; set -o pipefail; echo $PATH"])
         self.assertEqual(command[1]["stdin"], subprocess.DEVNULL)
         self.assertEqual(command[1]["env"]["DISABLE_AUTO_UPDATE"], "true")
@@ -339,6 +343,40 @@ class ComponentRunnerTests(unittest.TestCase):
 class CommandRunnerTests(unittest.TestCase):
     def setUp(self):
         self.setup = load_setup()
+
+    @unittest.skipUnless(shutil.which("zsh"), "zsh required for terminal regression")
+    def test_interactive_zsh_preserves_terminal_ownership(self):
+        code = """
+import os
+import shutil
+import sys
+from pathlib import Path
+from test_setup import load_setup
+
+setup = load_setup()
+setup.HOME = sys.argv[1]
+setup.ZSH_PATH = shutil.which("zsh")
+Path(setup.HOME, ".zshrc").write_text("export BOOTSTRAP_TEST_PATH=loaded\\n")
+assert sys.stdin.isatty()
+assert os.tcgetpgrp(0) == os.getpgrp()
+for _ in range(2):
+    setup.run_cmd("sh -c 'test \\"$BOOTSTRAP_TEST_PATH\\" = loaded'")
+    assert os.tcgetpgrp(0) == os.getpgrp(), "zsh took foreground terminal ownership"
+"""
+        master, slave = pty.openpty()
+        try:
+            with tempfile.TemporaryDirectory() as home:
+                result = subprocess.run(
+                    [sys.executable, "-c", code, home],
+                    cwd=ROOT / "tests", stdin=slave, capture_output=True, text=True,
+                    start_new_session=True,
+                    preexec_fn=lambda: fcntl.ioctl(0, termios.TIOCSCTTY, 0),
+                    timeout=10,
+                )
+            self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        finally:
+            os.close(slave)
+            os.close(master)
 
     def sudo_call(self, uid=1000, noninteractive=True):
         self.setup.NONINTERACTIVE = noninteractive

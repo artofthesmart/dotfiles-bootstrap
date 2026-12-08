@@ -340,7 +340,7 @@ def zsh_env():
 def switch_to_zsh():
     global ZSH_PATH
     zsh = shutil.which("zsh")
-    probe = zsh and run_process(user_command([zsh, "-l", "-i", "-c", "true"]), stdin=subprocess.DEVNULL,
+    probe = zsh and run_process(user_command([zsh, "-l", "-i", "+m", "-c", "true"]), stdin=subprocess.DEVNULL,
                                    stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
                                    env=zsh_env(), cwd=HOME, timeout=30)
     if not probe or probe.returncode != 0:
@@ -418,7 +418,8 @@ def run_cmd(command, desc=None, sudo=False, allow_fail=False):
         shell = ZSH_PATH or shell
         env = zsh_env() if ZSH_PATH else user_env()
         prefix = "unsetopt EQUALS; " if ZSH_PATH else ""
-        argv = user_command([shell, *(["-l", "-i"] if ZSH_PATH else []),
+        # Load .zshrc without job control stealing the installer's foreground terminal.
+        argv = user_command([shell, *(["-l", "-i", "+m"] if ZSH_PATH else []),
                              "-c", f"{prefix}set -o pipefail; {command}"])
         cwd = HOME
 
