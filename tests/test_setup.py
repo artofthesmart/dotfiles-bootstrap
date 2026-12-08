@@ -403,6 +403,36 @@ for _ in range(2):
                 self.setup.run_cmd("false", "Doing thing")
         self.assertIn("Doing thing failed (exit 3)", str(error.exception))
 
+    def test_user_bin_is_available_to_new_shells(self):
+        bashrc = "case $- in\n    *i*) ;;\n      *) return;;\n esac\n"
+        with tempfile.TemporaryDirectory() as temp:
+            home = Path(temp)
+            (home / ".bashrc").write_text(bashrc)
+            (home / ".local/bin").mkdir(parents=True)
+            tool = home / ".local/bin/copilot"
+            tool.write_text("#!/bin/sh\necho copilot-ok\n")
+            tool.chmod(0o755)
+            with patch.object(self.setup, "HOME", str(home)):
+                self.setup.ensure_user_bin_on_path()
+                self.setup.ensure_user_bin_on_path()
+            self.assertTrue((home / ".bashrc").read_text().endswith(bashrc))
+            shells = [["bash", "-lc"], ["bash", "-c", '. "$HOME/.bashrc"; "$0"'], ["sh", "-lc"]]
+            if shutil.which("zsh"):
+                shells.append(["zsh", "-c"])
+            for shell in shells:
+                with self.subTest(shell=shell[0]):
+                    script = shell[2] if len(shell) > 2 else 'copilot; printf "%s\\n" "$PATH"'
+                    command = "copilot" if len(shell) > 2 else ""
+                    result = subprocess.run(
+                        ["env", "-i", f"HOME={home}", "PATH=/usr/bin:/bin", shell[0], shell[1], script,
+                         *([command] if command else [])],
+                        capture_output=True, text=True, timeout=10,
+                    )
+                    self.assertEqual(result.returncode, 0, result.stderr)
+                    self.assertIn("copilot-ok", result.stdout)
+                    if not command:
+                        self.assertEqual(result.stdout.count(f"{home}/.local/bin"), 1)
+
     def test_append_line_once_is_idempotent(self):
         with tempfile.TemporaryDirectory() as temp:
             path = Path(temp) / ".zshrc"

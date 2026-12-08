@@ -45,7 +45,7 @@ when `--ref` is supplied. Automation should check out an immutable revision.
 Zsh is installed first. Once it works, every later step runs in a zsh login
 shell with job control disabled so setup retains the terminal for prompts instead of being suspended with `Stopped`.
 PATH changes from earlier steps (Homebrew, uv, nvm, and so on) are
-picked up. If a component fails, setup records it and moves on; components that
+picked up. uv and Copilot CLI add `~/.local/bin` to `~/.profile`, the top of `~/.bashrc`, and `~/.zshenv`, so new terminals, SSH commands, and desktop sessions can find them. Open a new terminal afterwards; sign out and back in before launching desktop apps. If a component fails, setup records it and moves on; components that
 depend on it are skipped. At the end it prints a report, saves it as JSON to
 the target user's `${XDG_STATE_HOME:-$HOME/.local/state}/dotfiles-bootstrap/report.json`, and
 exits nonzero if anything failed, so you (or an AI executor) can fix the cause
