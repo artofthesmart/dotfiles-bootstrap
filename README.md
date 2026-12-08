@@ -43,7 +43,8 @@ a warning. Inside a Git checkout it runs that checkout's own `setup.py`, even
 when `--ref` is supplied. Automation should check out an immutable revision.
 
 Zsh is installed first. Once it works, every later step runs in a zsh login
-shell, so PATH changes from earlier steps (Homebrew, uv, nvm, and so on) are
+shell with job control disabled so setup retains the terminal for prompts instead of being suspended with `Stopped`.
+PATH changes from earlier steps (Homebrew, uv, nvm, and so on) are
 picked up. If a component fails, setup records it and moves on; components that
 depend on it are skipped. At the end it prints a report, saves it as JSON to
 the target user's `${XDG_STATE_HOME:-$HOME/.local/state}/dotfiles-bootstrap/report.json`, and
