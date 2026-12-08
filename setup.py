@@ -308,7 +308,7 @@ def env_flag(name):
     sys.exit(2)
 
 
-def append_line_once(path, line):
+def append_line_once(path, line, prepend=False):
     content = ""
     if os.path.isfile(path):
         with open(path, encoding="utf-8") as file:
@@ -322,12 +322,40 @@ def append_line_once(path, line):
             raise ComponentError(f"Malformed managed environment block in {path}")
         content = content.replace(end, line + "\n" + end, 1)
     else:
-        if content and not content.endswith("\n"):
-            content += "\n"
-        content += f"{start}\n{line}\n{end}\n"
+        block = f"{start}\n{line}\n{end}\n"
+        if prepend:
+            content = block + content
+        else:
+            if content and not content.endswith("\n"):
+                content += "\n"
+            content += block
     atomic_write(path, content)
     mark_changed()
     return True
+
+
+USER_BIN_PATH_LINE = 'case ":$PATH:" in *":$HOME/.local/bin:"*) ;; *) export PATH="$HOME/.local/bin:$PATH" ;; esac'
+
+
+def ensure_user_bin_on_path():
+    """Expose ~/.local/bin to new terminals, SSH commands, and desktop sessions."""
+    changed = False
+    for name, prepend in ((".profile", False), (".bashrc", True), (".zshenv", False)):
+        # Ubuntu's .bashrc returns early for non-interactive shells.
+        changed = append_line_once(os.path.join(HOME, name), USER_BIN_PATH_LINE, prepend) or changed
+    for name in (".bash_profile", ".bash_login"):
+        path = os.path.join(HOME, name)
+        if os.path.isfile(path):
+            # Bash ignores ~/.profile when either of these files exists.
+            changed = append_line_once(path, USER_BIN_PATH_LINE) or changed
+    if changed:
+        add_note("Open a new terminal for ~/.local/bin commands; sign out and back in for desktop apps.")
+
+
+def verify_user_command(name, description):
+    command = shlex.join(["env", "-i", f"HOME={HOME}", f"USER={USER}", "PATH=/usr/bin:/bin",
+                          "bash", "-lc", f"command -v {name} && {name} --version"])
+    run_cmd(command, description)
 
 
 def zsh_env():
@@ -511,8 +539,8 @@ def install_uv():
     else:
         run_installer(f"https://astral.sh/uv/{PINS['uv']}/install.sh", HASHES["uv"], "sh",
                       "Installing Python uv", {"UV_NO_MODIFY_PATH": "1"})
-    append_line_once(os.path.join(HOME, ".zshrc"), 'export PATH="$HOME/.local/bin:$PATH"')
-    run_cmd('PATH="$HOME/.local/bin:$PATH" uv --version', "Verifying uv")
+    ensure_user_bin_on_path()
+    verify_user_command("uv", "Verifying uv in a new login shell")
 
 def install_gh():
     if run_cmd("command -v gh", allow_fail=True):
@@ -787,13 +815,13 @@ EOF
     mark_changed()
 
 def install_copilot_cli():
-    if run_cmd("command -v copilot", allow_fail=True):
+    if run_cmd('command -v copilot || test -x "$HOME/.local/bin/copilot"', allow_fail=True):
         console.print("[green]✓[/green] GitHub Copilot CLI already installed.")
     else:
         run_installer("https://gh.io/copilot-install", HASHES["copilot"], "bash", "Installing GitHub Copilot CLI")
-        append_line_once(os.path.join(HOME, ".zshrc"), 'export PATH="$HOME/.local/bin:$PATH"')
-        run_cmd('PATH="$HOME/.local/bin:$PATH" copilot --version', "Verifying GitHub Copilot CLI")
         add_note("Authenticate GitHub Copilot CLI: run `copilot`, then `/login`.")
+    ensure_user_bin_on_path()
+    verify_user_command("copilot", "Verifying GitHub Copilot CLI in a new login shell")
 
 def install_gnome_tools():
     run_cmd("apt-get install -y gnome-tweaks gnome-shell-extension-manager", "Installing GNOME Customization Tools", sudo=True)
